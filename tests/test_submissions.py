@@ -135,6 +135,31 @@ class SubmissionApiTest(unittest.TestCase):
         self.assertEqual(job_dir, self.root / record["id"])
         self.assertEqual(Path(inputs[0]["path"]).read_bytes(), PNG)
 
+    def test_report_preview_returns_to_upload_and_preserves_pdf_transport(self):
+        with self.client(SyntheticProcessor()) as client:
+            submitted = self.submit(client)
+            record = self.finished(client, submitted.json()["id"])
+            url = record["reports"][0]["url"]
+            self.assertEqual(client.get(url + "?preview=1").status_code, 401)
+            preview = client.get(url + "?preview=1", auth=AUTH)
+            self.assertEqual(preview.status_code, 200)
+            self.assertIn("text/html", preview.headers["content-type"])
+            self.assertEqual(preview.headers["cache-control"], "no-store")
+            self.assertIn("<iframe", preview.text)
+            self.assertIn(f'src="{url}"', preview.text)
+            self.assertIn('href="/?new=1#composer"', preview.text)
+            self.assertIn("继续上传图片", preview.text)
+            self.assertIn('href="/"', preview.text)
+            self.assertIn(f'href="{url}?download=1"', preview.text)
+            raw = client.get(url, auth=AUTH)
+            self.assertEqual(raw.content, PDF)
+            self.assertIn("inline", raw.headers["content-disposition"])
+            download = client.get(url + "?preview=1&download=1", auth=AUTH)
+            self.assertEqual(download.content, PDF)
+            self.assertIn("attachment", download.headers["content-disposition"])
+            missing = url.rsplit("/", 1)[0] + "/missing.pdf?preview=1"
+            self.assertEqual(client.get(missing, auth=AUTH).status_code, 404)
+
     def test_partial_and_failed_results_preserve_their_statuses(self):
         for status, pdf_status, expected_files in [
             ("partial", "partial", ["succeeded", "failed"]),
@@ -373,7 +398,7 @@ class SubmissionApiTest(unittest.TestCase):
                 history = client.get("/reports", auth=AUTH)
             self.assertEqual(history.status_code, 200)
             old_report = oldest["reports"][0]
-            self.assertIn(f'href="{old_report["url"]}"', history.text)
+            self.assertIn(f'href="{old_report["url"]}?preview=1"', history.text)
             self.assertIn(f'href="{old_report["download_url"]}"', history.text)
             self.assertEqual(client.get(old_report["url"]).status_code, 401)
             self.assertEqual(client.get(old_report["url"], auth=AUTH).content, PDF)

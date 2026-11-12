@@ -310,7 +310,7 @@
           const row = node("div", "review-report-row");
           row.append(node("span", null, report.title || report.filename || "作业报告"));
           const links = node("div", "review-report-actions");
-          for (const [label, url] of [["预览 / 打印", report.url], ["下载 PDF", report.download_url]]) {
+          for (const [label, url] of [["预览 / 打印", report.url ? `${report.url}?preview=1` : null], ["下载 PDF", report.download_url]]) {
             const entry = link(label, url); if (entry) links.append(entry);
           }
           row.append(links); target.append(row);

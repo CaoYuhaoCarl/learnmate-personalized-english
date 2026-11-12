@@ -98,6 +98,8 @@ select{max-width:160px;border:1px solid var(--line);border-radius:6px;padding:9p
 .recent-detail{font-size:10px;color:var(--muted);margin-top:4px;line-height:1.6}
 .recent-arrow{font-size:15px;color:var(--muted)}
 .results-panel{padding-bottom:25px}
+.next-submission{margin:24px 28px 0;padding-top:20px;border-top:1px solid var(--line);display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px}
+.next-submission p{flex:1;min-width:180px;font-size:12px;line-height:1.8;color:var(--muted)}
 .empty-result{text-align:center;padding:24px 15px 18px}
 .empty-icon{display:block;width:43px;height:43px;color:#a8b69e;margin:auto auto 16px}
 .empty-icon svg{width:100%;height:100%}

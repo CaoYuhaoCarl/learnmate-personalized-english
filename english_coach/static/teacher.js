@@ -52,6 +52,7 @@
     $("submit-button").textContent = submitting ? "正在提交…" : "提交作业 →";
     document.querySelectorAll(".remove-file").forEach((button) => { button.disabled = locked; });
     $("new-submission").hidden = !current || !TERMINAL.has(current.status);
+    $("next-submission").hidden = $("new-submission").hidden;
     renderHistory();
   }
 
@@ -133,7 +134,7 @@
         const href = safeLink(url);
         if (!href) continue;
         const link = element("a", null, label);
-        link.href = href;
+        link.href = download ? href : `${href}?preview=1`;
         if (!download) { link.target = "_blank"; link.rel = "noopener"; }
         actions.append(link);
       }
@@ -399,6 +400,7 @@
   $("clear-files").addEventListener("click", () => { selected = []; showError(""); renderSelection(); });
   $("upload-form").addEventListener("submit", (event) => { event.preventDefault(); submit(); });
   $("new-submission").addEventListener("click", reset);
+  $("continue-upload").addEventListener("click", reset);
   $("reset-missing").addEventListener("click", reset);
   $("reconnect").addEventListener("click", () => { pollErrors = 0; checkCurrent(); });
   $("retry-submit").addEventListener("click", () => submit(true));
@@ -407,7 +409,14 @@
   ["dragleave", "drop"].forEach((name) => $("drop-zone").addEventListener(name, (event) => { event.preventDefault(); $("drop-zone").classList.remove("is-dragging"); }));
   $("drop-zone").addEventListener("drop", (event) => addFiles(event.dataTransfer.files));
   window.addEventListener("beforeunload", () => thumbnailUrls.forEach((url) => URL.revokeObjectURL(url)));
-  try { pendingId = localStorage.getItem(STORAGE_KEY); } catch (_) { /* Storage may be disabled. */ }
+  const pageURL = new URL(location.href);
+  if (pageURL.searchParams.get("new") === "1") {
+    reset();
+    pageURL.searchParams.delete("new");
+    window.history.replaceState(null, "", pageURL);
+  } else {
+    try { pendingId = localStorage.getItem(STORAGE_KEY); } catch (_) { /* Storage may be disabled. */ }
+  }
   if (pendingId) {
     uncertain = true;
     $("status-banner").hidden = false;

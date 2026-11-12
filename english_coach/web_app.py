@@ -19,6 +19,7 @@ from fastapi import status
 from fastapi.responses import FileResponse
 from fastapi.responses import HTMLResponse
 from fastapi.responses import JSONResponse
+from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.security import HTTPBasic
 from fastapi.security import HTTPBasicCredentials
@@ -163,7 +164,7 @@ def _reports_html(reports_dir: Path, store: SubmissionStore | None = None) -> st
             rows.append(
                 "<tr>"
                 f"<td>{filename}</td>"
-                f'<td><a href="{url}">View / Print</a></td>'
+                f'<td><a href="{url}?preview=1">View / Print</a></td>'
                 f'<td><a href="{url}?download=1">Download</a></td>'
                 "</tr>"
             )
@@ -195,10 +196,57 @@ def _reports_html(reports_dir: Path, store: SubmissionStore | None = None) -> st
         "</head>"
         "<body>"
         '<p><a href="/">← 返回教师工作台</a></p>'
+        '<p><a href="/?new=1#composer">继续上传图片 →</a></p>'
         "<h1>PDF Reports</h1>"
         f"{body}"
         "</body>"
         "</html>"
+    )
+
+
+def _report_response(pdf_path: Path, request: Request, *, preview: bool, download: bool) -> Response:
+    if preview and not download:
+        title = html.escape(pdf_path.name)
+        url = html.escape(quote(request.scope["path"], safe="/"), quote=True)
+        return HTMLResponse(f"""<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>报告预览 · {title}</title>
+  <style>
+    *{{box-sizing:border-box}}
+    body{{margin:0;height:100vh;height:100dvh;display:flex;flex-direction:column;
+      font-family:system-ui,-apple-system,sans-serif;color:#213b34;background:#f7f7f2}}
+    header{{padding:16px 24px;background:#fff;border-bottom:1px solid #e2e6dc}}
+    nav{{display:flex;align-items:center;flex-wrap:wrap;gap:12px 20px}}
+    a{{color:#244f40;text-underline-offset:3px;font-size:14px}}
+    a:focus-visible{{outline:3px solid #b8924b;outline-offset:4px}}
+    .continue{{padding:10px 16px;background:#244f40;color:#fff;border-radius:8px;text-decoration:none}}
+    h1{{font-size:14px;font-weight:500;overflow-wrap:anywhere;margin:14px 0 8px}}
+    p{{font-size:12px;color:#748079;margin:0;line-height:1.8}}
+    p a{{font-size:12px}}
+    iframe{{flex:1;width:100%;min-height:300px;border:0;background:#e5e7eb}}
+    @media(max-width:600px){{header{{padding:14px 16px}}nav{{gap:12px 16px}}}}
+  </style>
+</head>
+<body>
+  <header>
+    <nav aria-label="报告操作">
+      <a class="continue" href="/?new=1#composer">继续上传图片 →</a>
+      <a href="/">返回教师工作台</a>
+      <a href="/reports">历史 PDF 报告</a>
+      <a href="{url}?download=1">下载 PDF</a>
+    </nav>
+    <h1>{title}</h1>
+    <p>看完报告后，可继续上传下一批作业。若预览未显示，可<a href="{url}" target="_blank" rel="noopener">单独打开 PDF / 打印</a>。</p>
+  </header>
+  <iframe src="{url}" title="PDF 报告预览"></iframe>
+</body>
+</html>""", headers=_no_store_headers())
+    return FileResponse(
+        pdf_path, media_type="application/pdf", filename=pdf_path.name,
+        headers=_no_store_headers(), content_disposition_type="attachment" if download else "inline",
     )
 
 
@@ -211,18 +259,13 @@ def attach_report_routes(app: FastAPI, *, reports_dir: Path = REPORTS_DIR,
     @app.get("/reports/{filename}")
     def open_report(
         filename: str,
+        request: Request,
         download: bool = Query(False),
+        preview: bool = Query(False),
         _auth: None = Depends(_require_reports_auth),
-    ) -> FileResponse:
+    ) -> Response:
         pdf_path = _resolve_pdf(reports_dir, filename)
-        disposition = "attachment" if download else "inline"
-        return FileResponse(
-            pdf_path,
-            media_type="application/pdf",
-            filename=pdf_path.name,
-            headers=_no_store_headers(),
-            content_disposition_type=disposition,
-        )
+        return _report_response(pdf_path, request, preview=preview, download=download)
 
     return app
 
@@ -278,18 +321,16 @@ def attach_teacher_routes(app: FastAPI, store: SubmissionStore) -> None:
         return JSONResponse(store.reviews.snapshot(identifier, revision), headers=_no_store_headers())
 
     @app.get("/api/submissions/{identifier}/revisions/{revision}/reports/{filename}")
-    async def review_report(identifier: str, revision: int, filename: str, download: bool = Query(False)):
+    async def review_report(identifier: str, revision: int, filename: str, request: Request,
+                            download: bool = Query(False), preview: bool = Query(False)):
         path = store.reviews.report_path(identifier, revision, filename)
-        return FileResponse(path, media_type="application/pdf", filename=path.name,
-                            content_disposition_type="attachment" if download else "inline",
-                            headers=_no_store_headers())
+        return _report_response(path, request, preview=preview, download=download)
 
     @app.get("/api/submissions/{identifier}/reports/{filename}")
-    def submission_report(identifier: str, filename: str, download: bool = Query(False)):
+    def submission_report(identifier: str, filename: str, request: Request,
+                          download: bool = Query(False), preview: bool = Query(False)):
         path = store.report_path(identifier, filename)
-        return FileResponse(path, media_type="application/pdf", filename=path.name,
-                            content_disposition_type="attachment" if download else "inline",
-                            headers=_no_store_headers())
+        return _report_response(path, request, preview=preview, download=download)
 
 
 def create_app(*, data_dir: Path | None = None, processor: Processor | None = None,

@@ -186,7 +186,10 @@ test("editing a confirmed result identifies its PDF as a previous version immedi
   initial.state = "confirmed"; initial.confirmed_revision = 1; initial.pdf_status = "ready";
   initial.reports = [{filename: "synthetic.pdf", title: "Demo report", url: "/report.pdf", download_url: "/report.pdf?download=1"}];
   initial.history = [{revision: 1, confirmed_at: "2026-11-06T00:00:00Z", pdf_status: "ready", reports: initial.reports}];
-  await h.begin(initial); await h.edit("调整原因（选填）", "A teacher revision");
+  await h.begin(initial);
+  const preview = descendants(h.root).find((entry) => entry.tagName === "a" && entry.textContent === "预览 / 打印");
+  assert.equal(preview.href, "http://localhost/report.pdf?preview=1");
+  await h.edit("调整原因（选填）", "A teacher revision");
   assert.match(h.text(), /当前有未保存的修改/);
   assert.match(h.text(), /历史定稿（1 个版本）/);
   assert.doesNotMatch(h.text(), /定稿 v1 的 PDF 已生成/);

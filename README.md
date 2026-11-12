@@ -78,6 +78,8 @@ Older saved results can be edited, but missing original images or scoring eviden
 
 The recent submissions panel opens saved feedback.
 <http://127.0.0.1:8080/reports> lists all available PDFs from the new workspace and the original report directory, including submissions older than the recent panel.
+Report previews include “返回教师工作台” and “继续上传图片”.
+Choose “继续上传图片” in the preview or at the top or bottom of the feedback panel to start a fresh batch; saved feedback and reports remain in history.
 
 The original ADK interface remains at <http://127.0.0.1:8080/dev-ui/> for development.
 It retains the existing directory-scanning workflow and can process local inputs when there are no valid image attachments.

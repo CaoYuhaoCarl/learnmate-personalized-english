@@ -19,13 +19,14 @@ class Element {
     this.disabled = false;
     this.value = "zh-Hans";
     this.textContent = "";
+    this.events = {};
     this.classList = {add() {}, remove() {}};
   }
   append(...nodes) { this.children.push(...nodes); }
   replaceChildren(...nodes) { this.children = nodes; }
   get childElementCount() { return this.children.length; }
   setAttribute() {}
-  addEventListener() {}
+  addEventListener(name, handler) { this.events[name] = handler; }
   focus() {}
   replaceWith() {}
 }
@@ -39,7 +40,7 @@ function job(id, status) {
     profiles: [], files: [], reports: [], pdf_status: "not_available"};
 }
 
-function harness({postStatus = 202} = {}) {
+function harness({postStatus = 202, savedId = null, search = "", canLeave = true} = {}) {
   const elements = new Map();
   const requests = [];
   const get = (id) => {
@@ -49,9 +50,10 @@ function harness({postStatus = 202} = {}) {
   const context = {
     document: {getElementById: get, createElement: () => new Element(),
       createTextNode: (textContent) => ({textContent}), querySelectorAll: () => []},
-    window: {addEventListener() {}},
-    localStorage: {getItem: () => null, setItem() {}, removeItem() {}},
-    location: {origin: "http://localhost"},
+    window: {addEventListener() {}, history: {replaceState() {}},
+      LearnMateReview: {create: () => ({open() {}, reset() {}, canLeave: () => canLeave})}},
+    localStorage: {getItem: () => savedId, setItem(_, id) { savedId = id; }, removeItem() { savedId = null; }},
+    location: {origin: "http://localhost", href: `http://localhost/${search}`, search},
     URL, AbortController, Intl, Date, Set, Map,
     FormData: class { append() {} },
     crypto: {randomUUID: () => "synthetic-upload-id"},
@@ -78,8 +80,51 @@ function harness({postStatus = 202} = {}) {
   assert.notEqual(injected, script, "The browser script's closure must be located before testing it.");
   vm.createContext(context);
   vm.runInContext(injected, context, {filename: "teacher.js"});
-  return {hooks: context.hooks, get, requests};
+  return {hooks: context.hooks, get, requests, savedId: () => savedId};
 }
+
+test("continue-upload URL opens a fresh form instead of restoring the last report", () => {
+  const h = harness({savedId: "previous-job", search: "?new=1"});
+  assert.equal(h.requests.length, 0, "Starting a new batch must not fetch the old submission.");
+  assert.equal(h.savedId(), null);
+  assert.equal(h.hooks.state().pendingId, null);
+  assert.equal(h.get("composer").hidden, false);
+  assert.equal(h.get("files").disabled, false);
+});
+
+test("ordinary home navigation still restores the last submission", () => {
+  const h = harness({savedId: "previous-job"});
+  assert.equal(h.requests[0].url, "/api/submissions/previous-job");
+  assert.equal(h.savedId(), "previous-job");
+});
+
+test("bottom continue-upload action resets a completed report and respects unsaved edits", async () => {
+  for (const canLeave of [true, false]) {
+    const h = harness({canLeave});
+    h.hooks.setPending("previous-job");
+    const pending = h.hooks.checkCurrent();
+    h.requests.shift().resolve(response(job("previous-job", "succeeded")));
+    await pending;
+    assert.equal(h.get("next-submission").hidden, false);
+    h.get("continue-upload").events.click();
+    assert.equal(h.get("composer").hidden, !canLeave);
+    assert.equal(h.get("next-submission").hidden, canLeave);
+    assert.equal(h.savedId(), canLeave ? null : "previous-job");
+  }
+});
+
+test("report links use the preview page while downloads keep the PDF endpoint", async () => {
+  const h = harness();
+  h.hooks.setPending("report-job");
+  const pending = h.hooks.checkCurrent();
+  const completed = job("report-job", "succeeded");
+  completed.reports = [{url: "/reports/demo.pdf", download_url: "/reports/demo.pdf?download=1"}];
+  h.requests.shift().resolve(response(completed));
+  await pending;
+  const links = h.get("report-links").children[0].children[1].children;
+  assert.equal(links[0].href, "http://localhost/reports/demo.pdf?preview=1");
+  assert.equal(links[1].href, "http://localhost/reports/demo.pdf?download=1");
+});
 
 test("skill labels use known teaching terms and preserve unknown meanings", () => {
   const {hooks} = harness();

@@ -271,6 +271,31 @@ class TeacherReviewApiTest(unittest.TestCase):
             self.assertEqual(repeated["reports"], confirmed["reports"])
         self.assertEqual(processor.calls, 1)
 
+    def test_confirmed_report_preview_returns_to_upload_and_preserves_pdf_transport(self):
+        with self.client() as client:
+            identifier, review = self.create_review(client)
+            confirmed = self.confirm(client, identifier, review["revision"])
+            url = confirmed["reports"][0]["url"]
+            self.assertEqual(client.get(url + "?preview=1").status_code, 401)
+            preview = client.get(url + "?preview=1", auth=AUTH)
+            self.assertEqual(preview.status_code, 200)
+            self.assertIn("text/html", preview.headers["content-type"])
+            self.assertEqual(preview.headers["cache-control"], "no-store")
+            self.assertIn("<iframe", preview.text)
+            self.assertIn(f'src="{url}"', preview.text)
+            self.assertIn('href="/?new=1#composer"', preview.text)
+            self.assertIn("继续上传图片", preview.text)
+            self.assertIn('href="/"', preview.text)
+            self.assertIn(f'href="{url}?download=1"', preview.text)
+            raw = client.get(url, auth=AUTH)
+            self.assertEqual(raw.headers["content-type"], "application/pdf")
+            self.assertIn("inline", raw.headers["content-disposition"])
+            download = client.get(url + "?preview=1&download=1", auth=AUTH)
+            self.assertEqual(download.content, raw.content)
+            self.assertIn("attachment", download.headers["content-disposition"])
+            missing = url.rsplit("/", 1)[0] + "/missing.pdf?preview=1"
+            self.assertEqual(client.get(missing, auth=AUTH).status_code, 404)
+
     def test_export_failure_preserves_confirmation_and_retry_never_reprocesses(self):
         processor = SyntheticReviewProcessor()
         fail_export = True
