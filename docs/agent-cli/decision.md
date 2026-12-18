@@ -1,8 +1,8 @@
 # 决策记录 - 外部 Agent 批量作文批改 CLI 与 Skill
 
-> revision: 2；criteria_version: 1（D1-D8 与实现验收标准 v1 已确认；R2 合入 Ponytail 与 Karpathy 简化评审并在独立 worktree 完成实现与回归验证）
-> 阶段: 阶段完成（独立 git worktree 实现与全量回归测试已通过）；整体结果: 达标
-> 更新: 2026-12-18（Asia/Shanghai）；同步: 已在独立 worktree `feat/batch-essay-cli` 完成 `workflow.py`、`cli.py`、`SKILL.md` 与 `test_cli.py` 并通过全量验证。
+> revision: 3；criteria_version: 2（D1-D8 与实现验收标准 v1 已通过 V2 验收；R3 根据外部 Agent 真实试用反馈 E16 将标准升级至 v2，改为指定 `--out-dir` 时默认同时导出 Markdown 与 PDF）
+> 阶段: 阶段完成（独立 git worktree 实现与回归测试已通过）；整体结果: 达标
+> 更新: 2026-12-18（Asia/Shanghai）；同步: 已在独立 worktree `feat/batch-essay-cli` 同步更新 `cli.py`、`SKILL.md`、`test_cli.py` 与 `decision.md`（rev 3），本机全局软链即时生效。
 
 ## 目标、验收与边界
 
@@ -18,7 +18,7 @@
 - 遵循仓库隐私规则：`stderr` 进度与失败结果均做脱敏处理，只输出 `item_id`、阶段与错误类别，不把学生姓名、作文原文、供应商原始报错负载或密钥写入日志、测试夹具或代码示例。
 - 代码实现须在独立 git worktree 与任务分支中进行，保持当前主工作区未提交改动原样不动（E15）。
 
-实现验收标准 v1（已确认生效）：
+实现验收标准 v2（已按 E16 修订生效；v1 仅变更第五项“报告导出默认值”，其余四项保持不变）：
 
 | 必要项 | 指标/可观察条件及阈值 | 方法、窗口与证据要求 | 判断者与确认来源 |
 | --- | --- | --- | --- |
@@ -26,7 +26,7 @@
 | 路由与有界并发 | `--mode auto` 先执行分类守卫并跳过非作文/不支持图片（不额外调用语法提取器），`--mode writing` 跳过分类直达作文提取；任一时刻并发任务数不超过 `--concurrency N` 上限。 | 在真实 ADK `Runner` + 测试替身中统计分类器/提取器调用次数与峰值并发数，验证超过上限时排队且不触发全局失败。 | Agent 执行自动化测试；用户已确认（E4、E10、E12、E15） |
 | 断点续跑与容错 | 单篇失败或非作文跳过不中断整批；重复对同一 `--out-dir` 运行时，输入内容与参数指纹未变的成功项直接复用缓存，`--force` 强制重跑。 | 构造部分失败批次重跑测试，核对缓存命中项不发起第二次提取调用，失败项重跑后汇总文件原子更新。 | Agent 执行自动化测试；用户已确认（E10、E15） |
 | JSON 契约与学生隔离 | `stdout` 仅输出合法 JSON；单篇结果直接复用原生 `InputProcessingResult`（其 `writing_evidence.model_essay` 完整保留范文）；按 `student_id` 优先聚合原生 `StudentLearningProfile`，多个 `unknown` 项既不互并也不并入唯一已知学生。 | 校验 `stdout` `json.loads` 解析结果、原生 Schema 字段一致性及多 `unknown` 样本的 `profiles` 归组行为。 | Agent 执行自动化测试；用户已确认（E3、E4、E11、E15） |
-| 副作用隔离与按需导出 | 默认不生成 Markdown/PDF；传 `--render md` 或 `--render pdf` 时复用 `workflow.write_report` 仅写入 `--out-dir`（缓存续跑后渲染同样保留范文）；原图文件名、字节哈希与仓库共享目录在运行前后零变化；任意 `cwd` 下均可加载项目 `.env` 启动。 | 在临时目录与非仓库 `cwd` 下运行 CLI 测试，断言原图与共享目录状态不变且导出文件仅落入 `--out-dir`。 | Agent 执行自动化测试，用户审阅 CLI/Skill 体验（E11、E13、E15） |
+| 副作用隔离与默认报告导出 | 传 `--out-dir` 时默认同时导出 Markdown 与 PDF（等效 `--render pdf`），复用 `workflow.write_report` 仅写入 `--out-dir`（缓存续跑后渲染同样保留范文，可通过 `--render md` 或 `--render none` 覆盖；不传 `--out-dir` 时仅向 `stdout` 输出纯内存 JSON）；原图文件名、字节哈希与仓库共享目录在运行前后零变化；任意 `cwd` 下均可加载项目 `.env` 启动。 | 在临时目录与非仓库 `cwd` 下运行 CLI 测试，断言 `--out-dir` 默认写出 `.md` 与 `.pdf`、`--render none` 可关闭导出、原图与共享目录状态不变。 | Agent 执行自动化测试，用户外部 Agent 实测反馈确认（E11、E13、E15、E16） |
 
 ## 当前决策
 
@@ -37,7 +37,7 @@
 | D3 / 无 | 批改输入介质与评分量表是否变更？ | 已选：保持手写作文图片（`1 张图 = 1 篇作文`）及现有 20 分制四维量表。 | accepted / validated | E3、E8；直接复用现有多模态提取提示词与确定性算分函数，保证与现有教学口径一致。 | 已复用 `extractor` 与 `score_from_evidence`；出现多页长文拼接、纯文本作文或新分值量表时重开。 |
 | D4 / D1、D3 | 图片、学生信息与作文题目如何传入？ | 已选：同时支持“文件/目录位置参数 + 可选 `--prompt`”和“结构化 `--manifest` 清单”。 | accepted / validated | E3、E9、E15；精简掉冗余子命令与 `--prompt-file`，简单批改直接传路径，多篇元数据与长题干统一走 `--manifest` 或 `--prompt`。 | 已支持外部 `prompt` 注入与显式元数据覆盖；上游平台格式固定后再按需加转换器。 |
 | D5 / D1、D2 | 全班批量（约 5-60 篇）如何控制并发与失败重试？ | 已选：前台同步执行 + `asyncio.Semaphore` 有界并发（默认 4）+ `--out-dir` 单篇级断点续跑。 | accepted / validated | E4、E10；相比无界 `asyncio.gather` 可显著降低 `429` 限流风险，中断后重跑无需为已成功图片重复付费。 | 已实现可选并发上限、原子检查点缓存与 `--force`；单批扩展到数百篇时再评估后台作业模式。 |
-| D6 / D2、D3、D4 | 输出形态、字段范围与本地副作用边界是什么？ | 已选：默认仅输出包裹原生 `InputProcessingResult` 与 `StudentLearningProfile` 的结构化 JSON，状态收敛为确定性三态 `succeeded | skipped | failed`，Markdown/PDF 按需开启，原图绝对只读。 | accepted / validated | E3、E4、E11、E15；`InputProcessingResult.writing_evidence.model_essay` 原生保留范文，直接复用现有 Pydantic Schema 可彻底消除平行字段漂移与自然语言报错分类启发式。 | 已复用 `workflow.write_report(..., export_pdf=...)` 并关闭 `infer_unknown_student`；下游消费字段变化时扩展版本。 |
+| D6 / D2、D3、D4 | 输出形态、字段范围与本地副作用边界是什么？ | 已选：输出包裹原生 `InputProcessingResult` 与 `StudentLearningProfile` 的结构化 JSON，状态收敛为确定性三态 `succeeded | skipped | failed`；指定 `--out-dir` 时默认同时导出 Markdown 与 PDF（`--render pdf`，可传 `md` 或 `none` 覆盖；未指定 `--out-dir` 时仅输出 `stdout` JSON），原图绝对只读。 | accepted / validated | E3、E4、E11、E15、E16；此前默认 `--render none` 导致外部 Agent 跑完后 `reports` 为空、人工核对需二次补跑；改为随 `--out-dir` 默认双格式导出并在 `SKILL.md` 默认开启 `--out-dir` 后一次运行即可直接查看核对。 | 已复用 `workflow.write_report(..., export_pdf=...)` 并关闭 `infer_unknown_student`；纯流水线不想渲染 PDF 时显式传 `--render none` 或省略 `--out-dir`。 |
 | D7 / D3、D5 | 是否保留 `classify_input_image` 前置分类节点？ | 已选：提供 `--mode auto`（默认，带分类守卫且非作文直接跳过）与 `--mode writing`（纯作文直通，省去分类调用）。 | accepted / validated | E4、E12；混合/未知目录靠 `auto` 拦截模糊图与语法卷且不浪费语法提取调用，纯作文目录靠 `writing` 节省约一半多模态调用。 | 已在 `workflow._process_one_input_result` 支持 `mode` 与 `essay_only` 分支；若模型合并分类与提取为单次调用则重新评估。 |
 | D8 / D1 | 跨工作区调用时如何打包命令与加载环境？ | 已选：仓库内模块入口自动按 `PROJECT_DIR` 加载 `.env`，仓库内维护 `SKILL.md` 并可软链到 `~/.agents/skills/`。 | accepted / validated | E5、E13；与 `web_app.py` 环境加载方式一致，外部 Agent 在任意工作目录无需手动拼环境变量。 | 已在仓库内编写 `SKILL.md`；创建或更新 `~/.agents/skills/` 软链前先向用户确认外部路径写入授权。 |
 
@@ -63,7 +63,7 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
   [--mode auto|writing] \
   [--concurrency 4] \
   [--out-dir <dir>] \
-  [--render none|md|pdf] \
+  [--render pdf|md|none] \
   [--force]
 ```
 
@@ -74,8 +74,8 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
 - `--lang` 默认 `zh-Hans`，控制评语、改进建议与按需渲染报告的反馈语言。
 - `--mode` 默认 `auto`；设为 `writing` 时跳过 `classify_input_image`，直接进入 `extractor`。
 - `--concurrency` 默认 `4`，取值范围 `1..16`，通过 `asyncio.Semaphore` 限制同时运行中的单篇处理槽位数（单篇内部的分类、提取与重试共享同一槽位）。
-- `--out-dir` 可选但对全班批量推荐开启：未传时在内存中完成批改并仅向 `stdout` 输出汇总 JSON；传入时落盘单篇检查点与 `batch_result.json`，支持中断续跑与按需报告导出。
-- `--render` 默认 `none`；`md` 在 `--out-dir` 下生成 Markdown 与训练输入 JSON，`pdf` 同时导出 PDF（传 `md` 或 `pdf` 时必须同时指定 `--out-dir`，且始终强制 `open_in_wps=False`）。
+- `--out-dir` 控制落盘目录（`SKILL.md` 默认始终传入独立 `--out-dir`）：未传时在内存中完成批改并仅向 `stdout` 输出汇总 JSON；传入时落盘单篇检查点、`batch_result.json` 并默认导出报告。
+- `--render` 在传入 `--out-dir` 时默认 `pdf`（同时生成 Markdown、训练输入 JSON 与 PDF），未传 `--out-dir` 时默认 `none`；也可显式传 `md`（仅生成 Markdown 与训练输入 JSON）或 `none`（仅落盘检查点与 `batch_result.json`）；未传 `--out-dir` 而显式指定 `--render md|pdf` 仍报参数错误，且始终强制 `open_in_wps=False`。
 - `--force` 忽略 `--out-dir` 中已有的单篇成功检查点，强制重新调用模型提取。
 
 退出码约定：
@@ -127,13 +127,13 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
   batch_result.json          # 整批最终结构化输出（与 stdout 一致，原子替换写入）
   items/
     <item_id>.json           # 单篇原子检查点（含 schema_version、fingerprint 与 item 结果）
-  reports/                   # 仅当 --render md|pdf 且存在成功画像时由 write_report 创建
+  reports/                   # 传 --out-dir 时默认（--render pdf）自动创建；--render none 时不创建
     <student>_<ts>.md
     session_<ts>.md
-    pdf_exports/             # 仅当 --render pdf 时创建
+    pdf_exports/             # 默认（--render pdf）自动创建；--render md 时跳过
       <student>_<ts>.pdf
       session_<ts>.pdf
-  training_inputs/           # 仅当 --render md|pdf 且存在成功画像时由 write_report 创建
+  training_inputs/           # 传 --out-dir 且 --render != none 时由 write_report 创建
     <student>_<ts>.json
 ```
 
@@ -262,17 +262,17 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
   - `orchestrate` 支持可选 `max_concurrency`（通过 `asyncio.Semaphore` 限制并发子任务数，未传时保持原有行为）。
   - `write_report` 新增默认参数 `export_pdf: bool = True`，使 `--render md` 可直接复用同一报告生成逻辑跳过 PDF 导出；`_render_profile_markdown` 在已识别出学生姓名时将作业小标题与汇总表中的原始图片名（如 `IMG_xxxx.JPG`）替换为学生姓名（多篇时附日期，未识别时回退保留原文件名），保持原图只读与 JSON `filename` 溯源不变。
 - `english_coach/cli.py`（新建单文件入口，无需独立 `batch_runner.py` 或 `__main__.py`）：参照 `submission_runner.py` 风格，集中完成参数与 manifest 校验、`.env` 加载、指纹检查点缓存、`InMemorySessionService` + `Runner` 执行、安全画像归组、按需 `write_report` 导出及 `stdout`/`stderr` 输出控制。
-- `skills/learnmate-essay-grading/SKILL.md`（新建）：遵循 `writing-for-agents` 规范编写配套技能文档，供外部 Agent 发现与调用；未提供题干时先抽看首张样图预检，纯手写无题干时交互追问（或放弃核对要点后自动切 `--mode writing`）。
+- `skills/learnmate-essay-grading/SKILL.md`（新建）：遵循 `writing-for-agents` 规范编写配套技能文档，供外部 Agent 发现与调用；默认传入独立 `--out-dir` 以一次导出 Markdown 与 PDF 并在回复中展示报告路径；未提供题干时先抽看首张样图预检，纯手写无题干时交互追问（或放弃核对要点后自动切 `--mode writing`）。
 - `tests/test_cli.py`（新建）：基于合成 PNG 字节与真实 ADK `Runner`（仅 stub 模型提取与 PDF 子进程边界）的单元测试，完整覆盖验收标准 v1 的五项契约。
 
 ## 任务与产物
 
 | 任务 / 决策 | 行动与负责人 | 状态 / 完成条件 | 产物及实际版本 | 检验与同步 |
 | --- | --- | --- | --- | --- |
-| T1 / D1-D8 | 代码取证、8 轮需求访谈收敛并按 Ponytail/Karpathy 评审精简契约（Agent 整理，用户确认） | 已完成：D1-D8 与简化方案均已确认，决策记录已收敛至 rev 2 | `docs/agent-cli/decision.md`（rev 2） | 已同步并读回核验 |
-| T2 / D3-D7 | 切独立 git worktree（`feat/batch-essay-cli`），扩展 `workflow.py` 并实现单文件 `english_coach/cli.py`（Agent） | 已完成：满足验收标准 v1 全部契约，既有 `root_agent`、`submission_runner.py` 与 `reviews.py` 100% 兼容 | `english_coach/workflow.py`、`english_coach/cli.py` | 109 项 Python 单测与 16 项 JS 测试全通过 |
-| T3 / D1、D8 | 按 `writing-for-agents` 规范编写仓库内配套 `SKILL.md`（Agent） | 已完成：写明调用流、manifest 契约、`writing_evidence.model_essay` 读取路径与退出码策略 | `skills/learnmate-essay-grading/SKILL.md` | 与 `cli.py` 参数及退出码逐项核对一致 |
-| T4 / D1-D8 | 编写 `tests/test_cli.py` 并在独立 worktree 运行全量回归（`unittest`、Node UI 测试、`make check-tools`）（Agent） | 已完成：新增 7 项 CLI 集成单测与既有 102 项单测、16 项 UI 测试、`make check-tools` 全部通过 | `tests/test_cli.py` | 实测结果已记入 V2 |
+| T1 / D1-D8 | 代码取证、8 轮需求访谈收敛并按 Ponytail/Karpathy 评审及实测反馈迭代契约（Agent 整理，用户确认） | 已完成：D1-D8 与默认双格式报告导出（E16）已确认，决策记录已更新至 rev 3 | `docs/agent-cli/decision.md`（rev 3） | 已同步并读回核验 |
+| T2 / D3-D7 | 切独立 git worktree（`feat/batch-essay-cli`），扩展 `workflow.py` 并实现单文件 `english_coach/cli.py`（Agent） | 已完成：满足验收标准 v2 全部契约（`--out-dir` 默认导出 MD + PDF），既有 `root_agent`、`submission_runner.py` 与 `reviews.py` 100% 兼容 | `english_coach/workflow.py`、`english_coach/cli.py` | 109 项 Python 单测与 16 项 JS 测试全通过 |
+| T3 / D1、D6、D8 | 按 `writing-for-agents` 规范编写并修订仓库内配套 `SKILL.md`（Agent） | 已完成：写明无题干抽样预检、默认传入 `--out-dir` 导出 MD/PDF、`writing_evidence.model_essay` 读取路径与退出码策略 | `skills/learnmate-essay-grading/SKILL.md` | 与 `cli.py` 参数及退出码逐项核对一致 |
+| T4 / D1-D8 | 编写 `tests/test_cli.py` 并在独立 worktree 运行全量回归（`unittest`、Node UI 测试、`make check-tools`）（Agent） | 已完成：7 项 CLI 集成单测（覆盖 `--out-dir` 默认导出 MD/PDF 与 `--render md|none` 切换）及全量回归通过 | `tests/test_cli.py` | 实测结果已记入 V2、V3 |
 
 ## 证据、评估与变更
 
@@ -284,7 +284,10 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
 - E6-E13（用户决策 D1-D8，2026-12-18）：依次确认采用同机无头 CLI + `SKILL.md`（D1）、独立 JSON/`--out-dir` 不写 `reports/web/`（D2）、保持手写作文图片与 20 分制四维量表（D3）、支持直传路径 + `--prompt` 与 `--manifest`（D4）、前台同步 + `Semaphore` 有界并发 + `--out-dir` 单篇续跑（D5）、完整暴露证据与范文且原图只读（D6）、提供 `--mode auto|writing`（D7）、自动按项目路径加载 `.env` 并在仓库维护 `SKILL.md`（D8）。
 - E14（用户授权，2026-12-18）：用户确认先将方案落成仓库内设计/决策文档（rev 1），随后发起 `/ponytail` 与 `/karpathy-guidelines` 评估。
 - E15（评审收敛与实现授权，2026-12-18）：对 rev 1 的 Ponytail + Karpathy 审查发现三处可精简点：（1）自定义平行 JSON 结构与 `schemas.py` 字段漂移且重复，改为直接包裹原生 `InputProcessingResult` 与 `StudentLearningProfile`；（2）`skipped_unreadable` 无法从 `ImageCategory` 枚举确定性区分，改为确定性三态 `succeeded | skipped | failed`；（3）砍掉冗余 `grade` 子命令、`--prompt-file`、`batch_runner.py` 与 `__main__.py`，收敛为 `workflow.py` 最小扩展 + 单文件 `english_coach/cli.py`。用户确认“直接把 decision.md 收敛到 rev 2 并切独立 worktree 开始实现”。
+- E16（外部 Agent 真实试用反馈，2026-12-18）：用户在其他 Agent 中实测该 Skill 时，外部 Agent 传入了 `--out-dir grading-out/` 但未传 `--render`，导致 `reports` 为空并在结束后提示需二次补跑 `--render md` 或 `--render pdf`；用户明确要求改为默认直接导出 Markdown 和 PDF，方便核对查看。
 - V1（2026-12-18）：rev 1 阶段尚未进入代码实现，整体评估结果为 `未评估`。
 - V2（2026-12-18）：基于 `criteria_version: 1` 在独立 worktree（`tmp/worktrees/batch-essay-cli`，分支 `feat/batch-essay-cli`）执行全量自动化验证：（1）`.venv/bin/python -m unittest discover -s tests -v` 共 109 项测试全部通过（含 `tests/test_cli.py` 7 项测试，覆盖题干注入与元数据优先级、`--mode auto|writing` 与 `--concurrency 2` 峰值并发上限、单篇检查点续跑与报错脱敏、`--render md|pdf` 缓存范文回填、多 `unknown` 与同名异号画像隔离、原图与共享目录零副作用、跨 `cwd` 子进程启动与 `.env` 加载）；（2）`node --test tests/test_teacher_ui.js tests/test_review_ui.js` 16 项全过；（3）`make check-tools` 通过。随后在 14 张真实手写作文目录完成端到端实测（`14/14` 成功、检查点续跑命中、原图 SHA-256 零变化，并根据实测反馈将 Markdown/PDF 中的图片小标题替换为识别出的学生姓名）。验收标准 v1 五项必要项全部满足，整体评估结果为 `达标`。
+- V3（2026-12-18）：基于 `criteria_version: 2`（E16 修订默认导出行为）在独立 worktree 更新 `cli.py`、`SKILL.md` 与 `tests/test_cli.py`，验证传入 `--out-dir` 且未指定 `--render` 时默认同时生成 `.md` 与 `.pdf`、显式 `--render md` 仅生成 `.md`、显式 `--render none` 或不传 `--out-dir` 时 `reports` 为 `[]`，且全量 109 项 Python 单测全部通过；整体评估结果为 `达标`。
 - R1（2026-12-18）：基于 E1-E14 初始化 `docs/agent-cli/decision.md`（revision 1）。
 - R2（2026-12-18）：基于 E15 与 V2 将决策记录更新至 `revision: 2`，同步精简后的 CLI 语法、原生 Schema 输出契约、确定性三态状态、单文件实现落点及独立 worktree 全量回归验证结果。
+- R3（2026-12-18）：基于 E16 与 V3 将决策记录更新至 `revision: 3`（`criteria_version: 2`），将 D6 与 CLI `--render` 默认值修订为“指定 `--out-dir` 时默认 `pdf`（同时导出 Markdown 与 PDF）”，并在 `SKILL.md` 中将 `--out-dir` 设为标准调用默认项。

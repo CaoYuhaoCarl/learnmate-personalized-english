@@ -4,7 +4,7 @@ description: Batch-grade handwritten English essay images through LearnMate's he
 ---
 
 Grade handwritten English essay images (`1 image = 1 essay`) from any local workspace by invoking LearnMate's headless module CLI.
-The CLI loads `GOOGLE_API_KEY` from the LearnMate repository `.env` automatically, leaves source images untouched, and writes clean JSON to `stdout`.
+The CLI loads `GOOGLE_API_KEY` from the LearnMate repository `.env` automatically, leaves source images untouched, writes clean JSON to `stdout`, and exports both Markdown and PDF reports when `--out-dir` is provided.
 
 ## Workflow
 
@@ -15,8 +15,9 @@ The CLI loads `GOOGLE_API_KEY` from the LearnMate repository `.env` automaticall
      - **Prompt opted out or non-interactive run**: proceed with `--mode writing` (bypassing `auto` classification, which expects a printed prompt) and note in the final summary that required-point coverage was unverified.
    - Pass `--prompt "<assignment prompt>"` whenever an external prompt is supplied, or write a UTF-8 JSON `--manifest` when upstream knows `student_id`, `student_name`, `submission_date`, or per-item prompts.
    - Choose `--mode writing` for confirmed essay folders (skips image classification, halving model calls) or keep `--mode auto` (default) for mixed folders with printed prompts.
-   - Pass an isolated `--out-dir <dir>` for batches of 5+ images so per-item checkpoints survive timeouts or rate limits.
-   - Completion criterion: prompt source is resolved (printed on sample sheet, supplied via `--prompt` or `--manifest`, or explicitly opted out under `--mode writing`) and CLI flags are chosen.
+   - Always pass an isolated `--out-dir <dir>` (for example, `./grading-out`) unless the caller explicitly asks for pure in-memory `stdout` JSON with no files on disk.
+     When `--out-dir` is set, `--render` defaults to `pdf`, exporting both Markdown (`reports/*.md`) and PDF (`reports/pdf_exports/*.pdf`) alongside per-item checkpoints and `batch_result.json`.
+   - Completion criterion: prompt source is resolved (printed on sample sheet, supplied via `--prompt` or `--manifest`, or explicitly opted out under `--mode writing`), `--out-dir` is chosen, and CLI flags are finalized.
 
 2. **Invoke the CLI**
    Resolve the LearnMate checkout and virtualenv directly from this skill's realpath so the command works from any external working directory:
@@ -26,23 +27,24 @@ The CLI loads `GOOGLE_API_KEY` from the LearnMate repository `.env` automaticall
 
    PYTHONPATH="$LEARNMATE_ROOT" "$LEARNMATE_PY" \
      -m english_coach.cli \
+     --out-dir ./grading-out \
      [PATHS...] \
      [--manifest batch.json] \
      [--prompt "Write an email about your school club (club name, activities, why you enjoy it)."] \
      [--lang zh-Hans|en|ja|ko] \
      [--mode auto|writing] \
      [--concurrency 4] \
-     [--out-dir ./grading-out] \
-     [--render none|md|pdf] \
+     [--render pdf|md|none] \
      [--force]
    ```
    - Completion criterion: process exits with `0` (all items `succeeded`) or `2` (valid JSON emitted on `stdout`, with at least one `skipped` or `failed` item); exit `1` indicates a startup, manifest, file-limit, or missing-credential error reported on `stderr`.
 
-3. **Consume structured JSON and handle non-zero items**
+3. **Consume structured JSON, surface reports, and handle non-zero items**
    - Parse `stdout` (or `<out-dir>/batch_result.json`) as UTF-8 JSON.
+   - Report the generated Markdown and PDF paths listed in `reports[]` (resolved under `<out-dir>`, including `session_*.md` and `pdf_exports/session_*.pdf`) so the user can open and verify them immediately.
    - On exit `2`, inspect `summary` and each entry in `items[]` where `status` is `"skipped"` or `"failed"`.
    - Re-run the exact command against the same `--out-dir` to retry `"failed"` items while reusing `"succeeded"` checkpoints (`cached: true`), or add `--force` to recompute every item.
-   - Completion criterion: every target item is accounted for (`succeeded`, or `skipped`/`failed` surfaced to the caller) and any unprompted content-score caveat is reported.
+   - Completion criterion: every target item is accounted for (`succeeded`, or `skipped`/`failed` surfaced to the caller), exported Markdown/PDF paths are reported when `--out-dir` is used, and any unprompted content-score caveat is noted.
 
 ## Manifest Schema (`--manifest`)
 

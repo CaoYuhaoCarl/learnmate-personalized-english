@@ -240,11 +240,14 @@ class BatchCliTest(unittest.IsolatedAsyncioTestCase):
             return pdf_path
 
         with mock.patch.object(workflow, "_run_extractor", side_effect=fake_extract), \
+                mock.patch.object(workflow, "export_report_pdf", side_effect=fake_pdf), \
+                mock.patch.object(workflow, "open_pdf_in_wps") as open_wps, \
                 mock.patch.object(workflow.config, "PROCESS_INPUT_MAX_ATTEMPTS", 1):
             code1, stdout1, stderr1 = await self._invoke(
                 [str(img1), str(img2), "--mode", "writing", "--out-dir", str(out_dir)]
             )
 
+        open_wps.assert_not_called()
         self.assertEqual(code1, 2)
         self.assertEqual(calls, [img1.name, img2.name])
         self.assertNotIn("private-provider-key-echo-xyz", stdout1)
@@ -254,8 +257,10 @@ class BatchCliTest(unittest.IsolatedAsyncioTestCase):
         parsed1 = json.loads(stdout1)
         self.assertEqual(parsed1["summary"], {"total": 2, "succeeded": 1, "cached": 0, "skipped": 0, "failed": 1})
         self.assertEqual(parsed1["items"][1]["error"]["code"], "processing_failed")
+        self.assertTrue(any(p.endswith(".md") for p in parsed1["reports"]))
+        self.assertTrue(any(p.endswith(".pdf") for p in parsed1["reports"]))
 
-        # Second run: img1 is loaded from cache without API call; img2 succeeds; --render md preserves cached model_essay.
+        # Second run: img1 is loaded from cache without API call; img2 succeeds; --render md exports only Markdown and preserves cached model_essay.
         calls.clear()
         fail_second = False
         with mock.patch.object(workflow, "_run_extractor", side_effect=fake_extract), \
@@ -270,6 +275,7 @@ class BatchCliTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(parsed2["summary"], {"total": 2, "succeeded": 2, "cached": 1, "skipped": 0, "failed": 0})
         self.assertTrue(parsed2["items"][0]["cached"])
         self.assertFalse(parsed2["items"][1]["cached"])
+        self.assertTrue(all(p.endswith(".md") for p in parsed2["reports"]))
         md_reports = [p for p in parsed2["reports"] if p.endswith(".md")]
         self.assertEqual(len(md_reports), 3)
         combined_md = "\n".join((out_dir / rel).read_text(encoding="utf-8") for rel in md_reports)
@@ -279,30 +285,35 @@ class BatchCliTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"Model essay for {img1.name}.", combined_md)
         self.assertIn(f"Model essay for {img2.name}.", combined_md)
 
-        # Third run: all items cached -> works even without GOOGLE_API_KEY and renders PDF when requested.
+        # Third run: all items cached -> works without GOOGLE_API_KEY and --render none suppresses report export.
         calls.clear()
         with mock.patch.object(workflow, "_run_extractor", side_effect=AssertionError("Should not call model")), \
-                mock.patch.object(workflow, "export_report_pdf", side_effect=fake_pdf), \
                 mock.patch.object(workflow, "open_pdf_in_wps") as open_wps:
             code3, stdout3, _ = await self._invoke(
-                [str(img1), str(img2), "--mode", "writing", "--out-dir", str(out_dir), "--render", "pdf"],
+                [str(img1), str(img2), "--mode", "writing", "--out-dir", str(out_dir), "--render", "none"],
                 env={},
             )
         open_wps.assert_not_called()
         self.assertEqual(code3, 0)
         parsed3 = json.loads(stdout3)
         self.assertEqual(parsed3["summary"]["cached"], 2)
-        self.assertTrue(any(p.endswith(".pdf") for p in parsed3["reports"]))
+        self.assertEqual(parsed3["reports"], [])
 
-        # Fourth run: --force bypasses cache and recomputes both items.
+        # Fourth run: --force bypasses cache, recomputes both items, and exports MD + PDF by default.
         calls.clear()
-        with mock.patch.object(workflow, "_run_extractor", side_effect=fake_extract):
+        with mock.patch.object(workflow, "_run_extractor", side_effect=fake_extract), \
+                mock.patch.object(workflow, "export_report_pdf", side_effect=fake_pdf), \
+                mock.patch.object(workflow, "open_pdf_in_wps") as open_wps:
             code4, stdout4, _ = await self._invoke(
                 [str(img1), str(img2), "--mode", "writing", "--out-dir", str(out_dir), "--force"]
             )
+        open_wps.assert_not_called()
         self.assertEqual(code4, 0)
         self.assertEqual(sorted(calls), sorted([img1.name, img2.name]))
-        self.assertEqual(json.loads(stdout4)["summary"]["cached"], 0)
+        parsed4 = json.loads(stdout4)
+        self.assertEqual(parsed4["summary"]["cached"], 0)
+        self.assertEqual(len([p for p in parsed4["reports"] if p.endswith(".md")]), 3)
+        self.assertEqual(len([p for p in parsed4["reports"] if p.endswith(".pdf")]), 3)
 
     async def test_profile_isolation_for_unknown_and_same_named_students_and_readonly_inputs(self) -> None:
         p1 = self._write_image("raw/IMG_0001.png", PNG + b"1")

@@ -130,8 +130,8 @@ def _build_parser() -> _CliArgumentParser:
     parser.add_argument(
         "--render",
         choices=("none", "md", "pdf"),
-        default="none",
-        help="Optional report rendering into --out-dir (default: none).",
+        default=None,
+        help="Report rendering into --out-dir (default: pdf when --out-dir is set, otherwise none).",
     )
     parser.add_argument(
         "--force",
@@ -269,7 +269,7 @@ def _prepare_file(
 def _resolve_plan(args: argparse.Namespace, *, cwd: Path) -> BatchPlan:
     if not (MIN_CONCURRENCY <= args.concurrency <= MAX_CONCURRENCY):
         raise CliError(f"--concurrency must be between {MIN_CONCURRENCY} and {MAX_CONCURRENCY}.")
-    if args.render != "none" and args.out_dir is None:
+    if args.render in {"md", "pdf"} and args.out_dir is None:
         raise CliError("--render md|pdf requires --out-dir.")
 
     manifest_dir: Path | None = None
@@ -294,6 +294,9 @@ def _resolve_plan(args: argparse.Namespace, *, cwd: Path) -> BatchPlan:
         else (manifest_spec.default_prompt if manifest_spec else None)
     )
     out_dir = (args.out_dir if args.out_dir.is_absolute() else (cwd / args.out_dir)).resolve() if args.out_dir else None
+    render: RenderMode = (
+        args.render if args.render is not None else ("pdf" if out_dir is not None else "none")
+    )
 
     items: list[BatchItem] = []
     seen_ids: set[str] = set()
@@ -383,7 +386,7 @@ def _resolve_plan(args: argparse.Namespace, *, cwd: Path) -> BatchPlan:
         feedback_language=feedback_language,
         concurrency=args.concurrency,
         out_dir=out_dir,
-        render=args.render,
+        render=render,
         force=bool(args.force),
         items=items,
     )
