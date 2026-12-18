@@ -262,7 +262,7 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
   - `orchestrate` 支持可选 `max_concurrency`（通过 `asyncio.Semaphore` 限制并发子任务数，未传时保持原有行为）。
   - `write_report` 新增默认参数 `export_pdf: bool = True`，使 `--render md` 可直接复用同一报告生成逻辑跳过 PDF 导出；`_render_profile_markdown` 在已识别出学生姓名时将作业小标题与汇总表中的原始图片名（如 `IMG_xxxx.JPG`）替换为学生姓名（多篇时附日期，未识别时回退保留原文件名），保持原图只读与 JSON `filename` 溯源不变。
 - `english_coach/cli.py`（新建单文件入口，无需独立 `batch_runner.py` 或 `__main__.py`）：参照 `submission_runner.py` 风格，集中完成参数与 manifest 校验、`.env` 加载、指纹检查点缓存、`InMemorySessionService` + `Runner` 执行、安全画像归组、按需 `write_report` 导出及 `stdout`/`stderr` 输出控制。
-- `skills/learnmate-essay-grading/SKILL.md`（新建）：遵循 `writing-for-agents` 规范编写配套技能文档，供外部 Agent 发现与调用。
+- `skills/learnmate-essay-grading/SKILL.md`（新建）：遵循 `writing-for-agents` 规范编写配套技能文档，供外部 Agent 发现与调用；未提供题干时先抽看首张样图预检，纯手写无题干时交互追问（或放弃核对要点后自动切 `--mode writing`）。
 - `tests/test_cli.py`（新建）：基于合成 PNG 字节与真实 ADK `Runner`（仅 stub 模型提取与 PDF 子进程边界）的单元测试，完整覆盖验收标准 v1 的五项契约。
 
 ## 任务与产物
