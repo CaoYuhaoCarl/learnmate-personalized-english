@@ -262,7 +262,7 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
   - `orchestrate` 支持可选 `max_concurrency`（通过 `asyncio.Semaphore` 限制并发子任务数，未传时保持原有行为）。
   - `write_report` 新增默认参数 `export_pdf: bool = True`，使 `--render md` 可直接复用同一报告生成逻辑跳过 PDF 导出；`_render_profile_markdown` 在已识别出学生姓名时将作业小标题与汇总表中的原始图片名（如 `IMG_xxxx.JPG`）替换为学生姓名（多篇时附日期，未识别时回退保留原文件名），保持原图只读与 JSON `filename` 溯源不变。
 - `english_coach/cli.py`（新建单文件入口，无需独立 `batch_runner.py` 或 `__main__.py`）：参照 `submission_runner.py` 风格，集中完成参数与 manifest 校验、`.env` 加载、指纹检查点缓存、`InMemorySessionService` + `Runner` 执行、安全画像归组、按需 `write_report` 导出及 `stdout`/`stderr` 输出控制。
-- `skills/learnmate-essay-grading/SKILL.md`（新建）：遵循 `writing-for-agents` 规范编写配套技能文档，供外部 Agent 发现与调用；默认传入独立 `--out-dir` 以一次导出 Markdown 与 PDF 并在回复中展示报告路径；未提供题干时先抽看首张样图预检，纯手写无题干时交互追问（或放弃核对要点后自动切 `--mode writing`）。
+- `skills/grading-essays/SKILL.md`（新建）：遵循 `writing-for-agents` 与 Anthropic Agent Skills 动名词命名规范（`grading-essays`）编写配套技能文档，供外部 Agent 发现与调用；默认传入独立 `--out-dir` 以一次导出 Markdown 与 PDF 并在回复中展示报告路径；未提供题干时先抽看首张样图预检，纯手写无题干时交互追问（或放弃核对要点后自动切 `--mode writing`）。
 - `tests/test_cli.py`（新建）：基于合成 PNG 字节与真实 ADK `Runner`（仅 stub 模型提取与 PDF 子进程边界）的单元测试，完整覆盖验收标准 v1 的五项契约。
 
 ## 任务与产物
@@ -271,7 +271,7 @@ PYTHONPATH="<LEARNMATE_REPO>" "<LEARNMATE_REPO>/.venv/bin/python" \
 | --- | --- | --- | --- | --- |
 | T1 / D1-D8 | 代码取证、8 轮需求访谈收敛并按 Ponytail/Karpathy 评审及实测反馈迭代契约（Agent 整理，用户确认） | 已完成：D1-D8 与默认双格式报告导出（E16）已确认，决策记录已更新至 rev 3 | `docs/agent-cli/decision.md`（rev 3） | 已同步并读回核验 |
 | T2 / D3-D7 | 切独立 git worktree（`feat/batch-essay-cli`），扩展 `workflow.py` 并实现单文件 `english_coach/cli.py`（Agent） | 已完成：满足验收标准 v2 全部契约（`--out-dir` 默认导出 MD + PDF），既有 `root_agent`、`submission_runner.py` 与 `reviews.py` 100% 兼容 | `english_coach/workflow.py`、`english_coach/cli.py` | 109 项 Python 单测与 16 项 JS 测试全通过 |
-| T3 / D1、D6、D8 | 按 `writing-for-agents` 规范编写并修订仓库内配套 `SKILL.md`（Agent） | 已完成：写明无题干抽样预检、默认传入 `--out-dir` 导出 MD/PDF、`writing_evidence.model_essay` 读取路径与退出码策略 | `skills/learnmate-essay-grading/SKILL.md` | 与 `cli.py` 参数及退出码逐项核对一致 |
+| T3 / D1、D6、D8 | 按 `writing-for-agents` 规范编写并修订仓库内配套 `SKILL.md`（Agent） | 已完成：采用动名词技能名 `grading-essays`，写明无题干抽样预检、默认传入 `--out-dir` 导出 MD/PDF、`writing_evidence.model_essay` 读取路径与退出码策略 | `skills/grading-essays/SKILL.md` | 与 `cli.py` 参数及退出码逐项核对一致 |
 | T4 / D1-D8 | 编写 `tests/test_cli.py` 并在独立 worktree 运行全量回归（`unittest`、Node UI 测试、`make check-tools`）（Agent） | 已完成：7 项 CLI 集成单测（覆盖 `--out-dir` 默认导出 MD/PDF 与 `--render md|none` 切换）及全量回归通过 | `tests/test_cli.py` | 实测结果已记入 V2、V3 |
 
 ## 证据、评估与变更

@@ -1,5 +1,5 @@
 ---
-name: learnmate-essay-grading
+name: grading-essays
 description: Batch-grade handwritten English essay images through LearnMate's headless CLI (20-point rubric, evidence, corrections, model essay, and student learning profiles). Use when grading single or class-batch essay photos/scans, injecting an external writing prompt for unprinted answer sheets, or resuming interrupted essay-grading batches.
 ---
 
@@ -22,7 +22,7 @@ The CLI loads `GOOGLE_API_KEY` from the LearnMate repository `.env` automaticall
 2. **Invoke the CLI**
    Resolve the LearnMate checkout and virtualenv directly from this skill's realpath so the command works from any external working directory:
    ```bash
-   LEARNMATE_ROOT="$(python3 -c 'import os; from pathlib import Path; print(Path(os.path.realpath(os.path.expanduser("~/.agents/skills/learnmate-essay-grading/SKILL.md"))).parents[2])')"
+   LEARNMATE_ROOT="$(python3 -c 'import os; from pathlib import Path; print(Path(os.path.realpath(os.path.expanduser("~/.agents/skills/grading-essays/SKILL.md"))).parents[2])')"
    LEARNMATE_PY="$(python3 -c 'import sys; from pathlib import Path; p = Path(sys.argv[1]).resolve(); print(next(d / ".venv/bin/python" for d in (p, *p.parents) if (d / ".venv/bin/python").is_file()))' "$LEARNMATE_ROOT")"
 
    PYTHONPATH="$LEARNMATE_ROOT" "$LEARNMATE_PY" \
