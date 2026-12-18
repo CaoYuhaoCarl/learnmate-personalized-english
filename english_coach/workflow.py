@@ -176,6 +176,52 @@ async def _run_extractor(
     return utils.model_from_output(raw_output, schema)
 
 
+def _writing_task_description(prompt: str | None = None) -> str:
+    """Build writing extractor task description with optional external prompt."""
+    base = "Grade the writing submission by extracting evidence only."
+    cleaned = (prompt or "").strip()
+    if not cleaned:
+        return base
+    return (
+        f"{base}\n"
+        "External assignment prompt (use this prompt to determine prompt_summary, "
+        "required_points_total, required_points_covered, and model_essay when the "
+        "image omits or truncates the prompt; transcribe ONLY the student's actual "
+        "handwriting in transcription and never copy this prompt into transcription):\n"
+        f"{cleaned}"
+    )
+
+
+def _resolve_metadata(
+    *,
+    filename: str,
+    category_name: str,
+    evidence_name: str,
+    category_date: str,
+    evidence_date: str,
+    explicit_student_name: str | None = None,
+    explicit_submission_date: str | None = None,
+) -> tuple[str, str]:
+    """Resolve student name and submission date with explicit overrides first."""
+    if utils.known_name(explicit_student_name):
+        student_name = str(explicit_student_name).strip()
+    else:
+        student_name = utils.resolve_student_name(
+            filename=filename,
+            category_name=category_name,
+            evidence_name=evidence_name,
+        )
+    normalized_explicit_date = utils.normalize_submission_date(explicit_submission_date)
+    if normalized_explicit_date:
+        submission_date = normalized_explicit_date
+    else:
+        submission_date = utils.resolve_submission_date(
+            evidence_date=evidence_date,
+            category_date=category_date,
+        )
+    return student_name, submission_date
+
+
 async def _process_one_input_result(
     ctx: Context,
     *,
@@ -183,20 +229,32 @@ async def _process_one_input_result(
     filename: str,
     mime: str,
     feedback_language: config.FeedbackLanguage,
+    mode: str = "auto",
+    essay_only: bool = False,
+    prompt: str | None = None,
+    explicit_student_name: str | None = None,
+    explicit_submission_date: str | None = None,
 ) -> InputProcessingResult:
     """Classify one image, run the matching extractor, and build the result."""
-    category = await _run_extractor(
-        ctx,
-        agent=classify_input_image,
-        schema=ImageCategory,
-        path=path,
-        filename=filename,
-        mime=mime,
-        feedback_language=feedback_language,
-        task_description="Classify this image before any grading or extraction.",
-    )
-    route_event = next(pick_input_route(category))
-    route = route_event.actions.route
+    if mode == "writing":
+        category: ImageCategory | None = None
+        route = "writing"
+    else:
+        category = await _run_extractor(
+            ctx,
+            agent=classify_input_image,
+            schema=ImageCategory,
+            path=path,
+            filename=filename,
+            mime=mime,
+            feedback_language=feedback_language,
+            task_description="Classify this image before any grading or extraction.",
+        )
+        route_event = next(pick_input_route(category))
+        route = route_event.actions.route
+
+    category_name = category.student_name if category is not None else "unknown"
+    category_date = category.submission_date if category is not None else ""
 
     if route == "writing":
         evidence = await _run_extractor(
@@ -207,17 +265,17 @@ async def _process_one_input_result(
             filename=filename,
             mime=mime,
             feedback_language=feedback_language,
-            task_description="Grade the writing submission by extracting evidence only.",
+            task_description=_writing_task_description(prompt),
         )
         original_evidence = evidence.model_copy(deep=True)
-        student_name = utils.resolve_student_name(
+        student_name, submission_date = _resolve_metadata(
             filename=filename,
-            category_name=category.student_name,
+            category_name=category_name,
             evidence_name=evidence.student_name,
-        )
-        submission_date = utils.resolve_submission_date(
+            category_date=category_date,
             evidence_date=evidence.submission_date,
-            category_date=category.submission_date,
+            explicit_student_name=explicit_student_name,
+            explicit_submission_date=explicit_submission_date,
         )
         evidence = evidence.model_copy(
             update={"student_name": student_name, "submission_date": submission_date}
@@ -253,7 +311,7 @@ async def _process_one_input_result(
             ),
         )
 
-    if route == "grammar_training":
+    if route == "grammar_training" and not essay_only:
         evidence = await _run_extractor(
             ctx,
             agent=grammar_training_extractor,
@@ -265,14 +323,14 @@ async def _process_one_input_result(
             task_description="Extract grammar-training mistakes from this image.",
         )
         original_evidence = evidence.model_copy(deep=True)
-        student_name = utils.resolve_student_name(
+        student_name, submission_date = _resolve_metadata(
             filename=filename,
-            category_name=category.student_name,
+            category_name=category_name,
             evidence_name=evidence.student_name,
-        )
-        submission_date = utils.resolve_submission_date(
+            category_date=category_date,
             evidence_date=evidence.submission_date,
-            category_date=category.submission_date,
+            explicit_student_name=explicit_student_name,
+            explicit_submission_date=explicit_submission_date,
         )
         evidence = evidence.model_copy(
             update={"student_name": student_name, "submission_date": submission_date}
@@ -294,21 +352,29 @@ async def _process_one_input_result(
             ),
         )
 
-    reason = category.reason or "Image was not recognized as writing or grammar training."
+    default_reason = (
+        "Skipped non-writing worksheet image."
+        if route == "grammar_training"
+        else "Image was not recognized as writing or grammar training."
+    )
+    reason = (category.reason if category is not None else "") or default_reason
+    student_name, submission_date = _resolve_metadata(
+        filename=filename,
+        category_name=category_name,
+        evidence_name="unknown",
+        category_date=category_date,
+        evidence_date="",
+        explicit_student_name=explicit_student_name,
+        explicit_submission_date=explicit_submission_date,
+    )
     return InputProcessingResult(
         filename=filename,
         source_path=path,
-        category="unsupported",
-        student_name=utils.resolve_student_name(
-            filename=filename,
-            category_name=category.student_name,
-            evidence_name="unknown",
-        ),
-        submission_date=utils.resolve_submission_date(
-            evidence_date="",
-            category_date=category.submission_date,
-        ),
+        category="grammar_training" if route == "grammar_training" else "unsupported",
+        student_name=student_name,
+        submission_date=submission_date,
         feedback_language=feedback_language,
+        classification=category,
         skipped_reason=reason,
     )
 
@@ -320,13 +386,22 @@ async def _process_one_input_result(
     ),
     rerun_on_resume=True,
 )
-async def process_one_input(ctx: Context, node_input: dict[str, str]):
+async def process_one_input(ctx: Context, node_input: dict[str, object]):
     """Classify one input image and run the matching specialist extractor."""
-    path = node_input["path"]
-    filename = node_input["filename"]
-    mime = node_input["mime"]
+    path = str(node_input["path"])
+    filename = str(node_input["filename"])
+    mime = str(node_input["mime"])
     feedback_language = utils.feedback_language_from_input(
         node_input.get("feedback_language", config.DEFAULT_FEEDBACK_LANGUAGE)
+    )
+    mode = str(node_input.get("mode") or "auto")
+    essay_only = bool(node_input.get("essay_only", False))
+    prompt = str(node_input["prompt"]) if node_input.get("prompt") else None
+    explicit_student_name = (
+        str(node_input["student_name"]) if node_input.get("student_name") else None
+    )
+    explicit_submission_date = (
+        str(node_input["submission_date"]) if node_input.get("submission_date") else None
     )
     yield Event(message=f"Processing {filename} (attempt {ctx.attempt_count})...")
 
@@ -337,6 +412,11 @@ async def process_one_input(ctx: Context, node_input: dict[str, str]):
             filename=filename,
             mime=mime,
             feedback_language=feedback_language,
+            mode=mode,
+            essay_only=essay_only,
+            prompt=prompt,
+            explicit_student_name=explicit_student_name,
+            explicit_submission_date=explicit_submission_date,
         )
     except Exception as exc:
         reason = utils.short_failure_reason(exc)
@@ -350,12 +430,21 @@ async def process_one_input(ctx: Context, node_input: dict[str, str]):
                 f" attempt(s): {reason}"
             )
         )
+        fallback_name = (
+            explicit_student_name.strip()
+            if utils.known_name(explicit_student_name)
+            else utils.student_hint_from_filename(filename)
+        )
+        fallback_date = (
+            utils.normalize_submission_date(explicit_submission_date)
+            or utils.default_submission_date()
+        )
         result = InputProcessingResult(
             filename=filename,
             source_path=path,
             category="unsupported",
-            student_name=utils.student_hint_from_filename(filename),
-            submission_date=utils.default_submission_date(),
+            student_name=fallback_name,
+            submission_date=fallback_date,
             feedback_language=feedback_language,
             skipped_reason=(
                 f"Processing failed after {ctx.attempt_count} attempt(s): {reason}"
@@ -365,7 +454,7 @@ async def process_one_input(ctx: Context, node_input: dict[str, str]):
 
 
 @node(rerun_on_resume=True)
-async def orchestrate(ctx: Context, node_input: list[dict[str, str]]):
+async def orchestrate(ctx: Context, node_input: list[dict[str, object]]):
     """Fan out one process_one_input sub-node per supported screenshot."""
     inputs = node_input
     if not inputs:
@@ -381,11 +470,23 @@ async def orchestrate(ctx: Context, node_input: list[dict[str, str]]):
         return
 
     yield Event(message=f"Dispatching {len(inputs)} coach task(s)...")
-    tasks = [
-        ctx.run_node(process_one_input, node_input=item, use_sub_branch=True)
-        for item in inputs
-    ]
-    results = await asyncio.gather(*tasks)
+    raw_limit = inputs[0].get("max_concurrency") if isinstance(inputs[0], dict) else None
+    if raw_limit:
+        semaphore = asyncio.Semaphore(int(raw_limit))
+
+        async def _run_bounded(item: dict[str, object]):
+            async with semaphore:
+                return await ctx.run_node(
+                    process_one_input, node_input=item, use_sub_branch=True
+                )
+
+        results = await asyncio.gather(*(_run_bounded(item) for item in inputs))
+    else:
+        tasks = [
+            ctx.run_node(process_one_input, node_input=item, use_sub_branch=True)
+            for item in inputs
+        ]
+        results = await asyncio.gather(*tasks)
     yield Event(output=results)
 
 
@@ -557,15 +658,32 @@ def _render_profile_markdown(
     student = profile.student_name or "unknown"
     lang = profile.feedback_language
 
-    def plain(value: object) -> str:
-        if review_label is None:
-            return str(value)
+    def safe_inline(value: object) -> str:
         escaped = html.escape(str(value), quote=False)
         escaped = re.sub(r"([\\`*_{}\[\]()#+.!|~-])", r"\\\1", escaped)
         return escaped.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
 
+    def plain(value: object) -> str:
+        if review_label is None:
+            return str(value)
+        return safe_inline(value)
+
     def cell(value: object) -> str:
         return plain(value) if review_label is not None else utils.markdown_cell(value)
+
+    multiple_submissions = len(profile.feedback_items) > 1
+
+    def submission_label(feedback: EnglishCoachFeedback) -> str:
+        resolved_name = (
+            feedback.student_name.strip()
+            if utils.known_name(feedback.student_name)
+            else (student.strip() if utils.known_name(student) else "")
+        )
+        if not resolved_name:
+            return feedback.filename
+        if multiple_submissions and feedback.submission_date:
+            return f"{resolved_name} ({feedback.submission_date})"
+        return resolved_name
 
     def fence(value: str) -> str:
         if review_label is None:
@@ -605,7 +723,7 @@ def _render_profile_markdown(
         for feedback in profile.feedback_items:
             d = feedback.dimensions
             lines.append(
-                f"| {cell(feedback.filename)} | {feedback.overall_score:.1f}/20 |"
+                f"| {safe_inline(submission_label(feedback))} | {feedback.overall_score:.1f}/20 |"
                 f" {d.content}/5 | {d.structure}/5 | {d.language:.1f}/5 |"
                 f" {d.handwriting}/5 |"
             )
@@ -617,7 +735,7 @@ def _render_profile_markdown(
             d = feedback.dimensions
             lines.extend([
                 "",
-                f"### {index}. {plain(feedback.filename)}",
+                f"### {index}. {safe_inline(submission_label(feedback))}",
                 "",
                 *([f"提交日期：{plain(feedback.submission_date or '待核对')}", ""] if review_label is not None else []),
                 f"#### {utils.i18n_report('score_breakdown', lang)}",
@@ -713,6 +831,7 @@ def write_report(
     training_inputs_dir: Path | None = None,
     pdf_exports_dir: Path | None = None,
     open_in_wps: bool = True,
+    export_pdf: bool = True,
     review_label: str | None = None,
 ):
     """Write reports, optionally into an isolated Web submission directory."""
@@ -781,15 +900,16 @@ def write_report(
         written.extend([report_path, training_path])
         session_sections.append(body_lines)
 
-        try:
-            pdf_path = export_report_pdf(report_path, output_dir=pdf_exports_dir)
-        except PdfExportError as exc:
-            pdf_warnings.append(f"{report_path.name}: {exc}")
-        else:
-            written.append(pdf_path)
-            pdf_links.append((pdf_path, f"/reports/{quote(pdf_path.name)}"))
-            report_manifest.append({"filename": pdf_path.name, "title": f"{student} · 学习反馈",
-                                    "report_key": f"student-{profile_index}"})
+        if export_pdf:
+            try:
+                pdf_path = export_report_pdf(report_path, output_dir=pdf_exports_dir)
+            except PdfExportError as exc:
+                pdf_warnings.append(f"{report_path.name}: {exc}")
+            else:
+                written.append(pdf_path)
+                pdf_links.append((pdf_path, f"/reports/{quote(pdf_path.name)}"))
+                report_manifest.append({"filename": pdf_path.name, "title": f"{student} · 学习反馈",
+                                        "report_key": f"student-{profile_index}"})
 
     if session_sections:
         session_body: list[str] = []
@@ -810,19 +930,20 @@ def write_report(
         session_path.write_text("\n".join(session_lines) + "\n", encoding="utf-8")
         written.append(session_path)
 
-        try:
-            session_pdf = export_report_pdf(session_path, output_dir=pdf_exports_dir)
-        except PdfExportError as exc:
-            pdf_warnings.append(f"{session_path.name}: {exc}")
-        else:
-            written.append(session_pdf)
-            pdf_links.append((session_pdf, f"/reports/{quote(session_pdf.name)}"))
-            report_manifest.append({"filename": session_pdf.name, "title": "本次作业汇总", "report_key": "session"})
-            if open_in_wps:
-                try:
-                    open_pdf_in_wps(session_pdf)
-                except PdfOpenError as exc:
-                    wps_warnings.append(f"{session_pdf.name}: {exc}")
+        if export_pdf:
+            try:
+                session_pdf = export_report_pdf(session_path, output_dir=pdf_exports_dir)
+            except PdfExportError as exc:
+                pdf_warnings.append(f"{session_path.name}: {exc}")
+            else:
+                written.append(session_pdf)
+                pdf_links.append((session_pdf, f"/reports/{quote(session_pdf.name)}"))
+                report_manifest.append({"filename": session_pdf.name, "title": "本次作业汇总", "report_key": "session"})
+                if open_in_wps:
+                    try:
+                        open_pdf_in_wps(session_pdf)
+                    except PdfOpenError as exc:
+                        wps_warnings.append(f"{session_pdf.name}: {exc}")
 
     summary = f"Wrote {len(written)} file(s):\n" + "\n".join(
         f"- {path}" for path in written
@@ -845,7 +966,7 @@ def write_report(
     yield Event(
         message=summary,
         output={"reports": report_manifest, "pdf_failures": len(pdf_warnings),
-                "expected_report_count": len(profiles) + 1},
+                "expected_report_count": (len(profiles) + 1) if export_pdf else 0},
     )
 
 
